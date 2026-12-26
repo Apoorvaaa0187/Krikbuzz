@@ -11,6 +11,10 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       proxy: {
         '/api': env.VITE_API_BASE_URL || 'http://localhost:4000',
+        '/ws': {
+          target: env.VITE_API_BASE_URL || 'http://localhost:4000',
+          ws: true,
+        },
       },
     },
   };

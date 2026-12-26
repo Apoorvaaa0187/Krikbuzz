@@ -5,11 +5,18 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch src/server.js",
-    "start": "node src/server.js"
+    "start": "node src/server.js",
+    "test": "node --test"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
+    "bcryptjs": "^3.0.2",
     "express": "^4.21.2",
-    "mongoose": "^9.13.6"
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^9.13.6",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "mongodb-memory-server": "^12.1.0"
   }
 }
