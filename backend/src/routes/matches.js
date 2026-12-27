@@ -8,8 +8,9 @@ import { createAskMatchRouter } from '../controllers/askMatchController.js';
 import { authenticate } from '../middleware/authenticate.js';
 import { authorizeRole } from '../middleware/authorizeRole.js';
 import Match from '../models/Match.js';
+import { createInningsSummaryRouter } from '../controllers/inningsSummaryController.js';
 
-export function createMatchesRouter({ moderateChat, broadcastChatMessage, answerQuestion, simulateDelivery } = {}) {
+export function createMatchesRouter({ moderateChat, broadcastChatMessage, answerQuestion, simulateDelivery, summarizeInnings } = {}) {
   const matchesRouter = Router();
   matchesRouter.use(requireDatabase);
 
@@ -56,6 +57,7 @@ export function createMatchesRouter({ moderateChat, broadcastChatMessage, answer
   });
 
   matchesRouter.get('/:id/leaderboard', readLeaderboard);
+  matchesRouter.use('/:id/summary', createInningsSummaryRouter({ getSummary: summarizeInnings }));
   matchesRouter.use('/:id/predictions', predictionsRouter);
   matchesRouter.use('/:id/chat', createChatRouter({ moderateChat, broadcastChatMessage }));
   matchesRouter.use('/:id/ask', createAskMatchRouter({ answerQuestion }));

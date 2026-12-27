@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { handleAskMatchKeyDown } from './chatKeyboard.js';
+import { apiUrl } from '../api.js';
 
 async function readJson(response) {
   const data = await response.json().catch(() => ({}));
@@ -25,7 +26,7 @@ export default function AskMatchPanel({ matchId }) {
     setIsAsking(true);
     setError('');
     try {
-      const result = await readJson(await fetch(`/api/matches/${encodeURIComponent(matchId)}/ask`, {
+      const result = await readJson(await fetch(apiUrl(`/api/matches/${encodeURIComponent(matchId)}/ask`), {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
         body: JSON.stringify({ question: cleanQuestion }),

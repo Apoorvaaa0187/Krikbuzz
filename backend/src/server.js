@@ -6,6 +6,9 @@ import { connectToDatabase } from './config/database.js';
 import { attachLiveFeed } from './services/liveFeed.js';
 import { createSimulator, ensureDemoMatch } from './services/simulator.js';
 import { createAiCommentary } from './services/aiCommentary.js';
+import { getAllowedFrontendOrigins } from './config/origins.js';
+import mongoose from 'mongoose';
+import { newsService } from './services/newsService.js';
 
 // Load the project-root .env even when npm starts this app from /backend.
 const envFilePath = fileURLToPath(new URL('../../.env', import.meta.url));
@@ -17,18 +20,22 @@ if (!process.env.GEMINI_API_KEY?.trim() && envResult.parsed?.GEMINI_API_KEY?.tri
 
 const port = Number(process.env.PORT) || 4000;
 const server = createServer();
-const liveFeed = attachLiveFeed(server);
+const allowedOrigins = getAllowedFrontendOrigins();
+const liveFeed = attachLiveFeed(server, { allowedOrigins });
 const aiCommentary = createAiCommentary({ broadcastCommentary: liveFeed.broadcastCommentary });
 const simulator = createSimulator({ broadcastBall: liveFeed.broadcastBall, onBallStored: aiCommentary.enqueue });
 const app = createApp({
   broadcastChatMessage: liveFeed.broadcastChatMessage,
+  allowedOrigins,
+  newsService,
   simulateDelivery: (matchId) => simulator.tickOnce(matchId),
 });
 server.on('request', app);
 
 server.listen(port, () => {
-  console.log(`Krikbuzz Live API listening at http://localhost:${port}`);
-  console.log(`[chat-moderation] Gemini key ${process.env.GEMINI_API_KEY?.trim() ? 'configured' : 'missing'}; model ${process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'}`);
+  console.log(JSON.stringify({ level: 'info', event: 'api-listening', port }));
+  console.log(JSON.stringify({ level: 'info', event: 'gemini-configuration', keyConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()), model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite' }));
+  newsService.start();
 });
 
 async function connectAndStartDemo() {
@@ -38,10 +45,10 @@ async function connectAndStartDemo() {
       await ensureDemoMatch();
       await aiCommentary.resumePending();
       simulator.start();
-      console.log('Demo match simulator is running.');
+      console.log(JSON.stringify({ level: 'info', event: 'demo-simulator-running', matchId: 'demo' }));
       return;
     } catch (error) {
-      console.error(`Demo match startup is waiting for MongoDB: ${error.message}`);
+      console.error(JSON.stringify({ level: 'error', event: 'database-startup-retry', reason: error?.code || error?.name || 'connection-error' }));
       await new Promise((resolve) => setTimeout(resolve, 5000));
     }
   }
@@ -49,11 +56,18 @@ async function connectAndStartDemo() {
 
 void connectAndStartDemo();
 
-function stopServer() {
+let stopping = false;
+async function stopServer(signal) {
+  if (stopping) return;
+  stopping = true;
+  console.log(JSON.stringify({ level: 'info', event: 'shutdown-started', signal }));
   simulator.stop();
-  void liveFeed.close();
-  server.close(() => process.exit(0));
+  newsService.stop();
+  await liveFeed.close();
+  await new Promise((resolve) => server.close(resolve));
+  await mongoose.disconnect();
+  process.exit(0);
 }
 
-process.on('SIGINT', stopServer);
-process.on('SIGTERM', stopServer);
+process.on('SIGINT', () => { void stopServer('SIGINT'); });
+process.on('SIGTERM', () => { void stopServer('SIGTERM'); });

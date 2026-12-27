@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../auth/AuthContext.jsx';
+import { apiUrl } from '../api.js';
 
 const BUCKETS = [
   { value: '0-5', label: '0–5', detail: 'runs in the over' },
@@ -37,7 +38,7 @@ export default function PredictionsPanel({ matchId, innings, over, lastSeq }) {
     }
     setIsLoading(true);
     try {
-      const data = await readJson(await fetch(`/api/matches/${encodeURIComponent(matchId)}/predictions`, {
+      const data = await readJson(await fetch(apiUrl(`/api/matches/${encodeURIComponent(matchId)}/predictions`), {
         headers: { authorization: `Bearer ${token}` },
       }));
       setPredictions(data.predictions);
@@ -52,7 +53,7 @@ export default function PredictionsPanel({ matchId, innings, over, lastSeq }) {
   const loadLeaderboard = useCallback(async () => {
     setIsLeaderboardLoading(true);
     try {
-      const data = await readJson(await fetch(`/api/matches/${encodeURIComponent(matchId)}/leaderboard`));
+      const data = await readJson(await fetch(apiUrl(`/api/matches/${encodeURIComponent(matchId)}/leaderboard`)));
       setLeaderboard(data.leaderboard);
       setLeaderboardError('');
     } catch (loadError) {
@@ -75,7 +76,7 @@ export default function PredictionsPanel({ matchId, innings, over, lastSeq }) {
     setIsSubmitting(true);
     setError('');
     try {
-      const data = await readJson(await fetch(`/api/matches/${encodeURIComponent(matchId)}/predictions`, {
+      const data = await readJson(await fetch(apiUrl(`/api/matches/${encodeURIComponent(matchId)}/predictions`), {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
         body: JSON.stringify({ innings, over, bucket: selectedBucket }),

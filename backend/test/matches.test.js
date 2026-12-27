@@ -11,6 +11,7 @@ import ChatMessage from '../src/models/ChatMessage.js';
 import ChatRateLimit from '../src/models/ChatRateLimit.js';
 import Match from '../src/models/Match.js';
 import Prediction from '../src/models/Prediction.js';
+import InningsSummary from '../src/models/InningsSummary.js';
 import User from '../src/models/User.js';
 import { attachLiveFeed } from '../src/services/liveFeed.js';
 import { createToken } from '../src/utils/tokens.js';
@@ -19,6 +20,7 @@ import { calculateInningsScore } from '../src/services/scoreboard.js';
 import { createSimulator, ensureDemoMatch } from '../src/services/simulator.js';
 import { createAiCommentary } from '../src/services/aiCommentary.js';
 import { createAskMatchAnswerer, INFORMATION_UNAVAILABLE } from '../src/services/askMatchService.js';
+import { getOrGenerateInningsSummary } from '../src/services/inningsSummaryService.js';
 
 process.env.MONGOMS_DOWNLOAD_DIR = fileURLToPath(new URL('../.cache/mongodb-binaries/', import.meta.url));
 process.env.MONGOMS_VERSION = '7.0.5';
@@ -33,6 +35,7 @@ let chatLiveFeed;
 let chatBaseUrl;
 let moderationAbusive = false;
 let askAnswerMode = 'supported';
+let summaryResponse = { summary: { innings: 1, runs: 24, wickets: 1, overs: '4.0', runRate: 6, narrative: 'The innings featured a boundary and one wicket.' } };
 let capturedAskEvidence;
 let simulateDelivery = async (matchId) => ({ matchId, seq: 17, commentary: 'Administrative test delivery.' });
 
@@ -66,6 +69,7 @@ before(async () => {
           : JSON.stringify({ supported: false, answer: INFORMATION_UNAVAILABLE });
       },
     }),
+    summarizeInnings: async () => summaryResponse,
     simulateDelivery: (...args) => simulateDelivery(...args),
   }));
   chatServer.listen(0, '127.0.0.1');
@@ -77,11 +81,13 @@ beforeEach(async () => {
   await Ball.deleteMany({});
   await Match.deleteMany({});
   await Prediction.deleteMany({});
+  await InningsSummary.deleteMany({});
   await User.deleteMany({});
   await ChatMessage.deleteMany({});
   await ChatRateLimit.deleteMany({});
   moderationAbusive = false;
   askAnswerMode = 'supported';
+  summaryResponse = { summary: { innings: 1, runs: 24, wickets: 1, overs: '4.0', runRate: 6, narrative: 'The innings featured a boundary and one wicket.' } };
   capturedAskEvidence = undefined;
   simulateDelivery = async (matchId) => ({ matchId, seq: 17, commentary: 'Administrative test delivery.' });
 });
@@ -669,6 +675,44 @@ test('Ask Match hides Gemini failures from the client', async () => {
   assert.doesNotMatch(body, /private Gemini provider details/);
 });
 
+test('innings summary requires auth and returns saved summary data for a completed innings', async () => {
+  const user = await createUser('Summary Fan');
+  const unauthorized = await fetch(`${chatBaseUrl}/api/matches/demo/summary?innings=1`);
+  assert.equal(unauthorized.status, 401);
+
+  const response = await fetch(`${chatBaseUrl}/api/matches/demo/summary?innings=1`, {
+    headers: { authorization: `Bearer ${createToken(user)}` },
+  });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.summary.runs, 24);
+  assert.equal(data.summary.narrative, 'The innings featured a boundary and one wicket.');
+});
+
+test('AI innings summary uses stored scores and reuses its persisted result', async () => {
+  await Match.create({ matchId: 'demo', teamA: 'New Zealand', teamB: 'South Africa', currentInnings: 2, nextSeq: 7 });
+  await Ball.insertMany(Array.from({ length: 6 }, (_, index) => ({
+    matchId: 'demo', seq: index + 1, innings: 1, over: 1, ball: index + 1,
+    batsman: 'Stored Batter', bowler: 'Stored Bowler', runs: index === 5 ? 4 : 1,
+    extras: { runs: 0 }, wickets: [], legalDelivery: true, commentary: 'Saved delivery.',
+  })));
+  let generationCount = 0;
+  const generateText = async ({ prompt }) => {
+    generationCount += 1;
+    const evidence = JSON.parse(prompt);
+    assert.equal(evidence.score.runs, 9);
+    assert.equal(evidence.score.overs, '1.0');
+    return JSON.stringify({ narrative: 'The innings included a late boundary.' });
+  };
+  const first = await getOrGenerateInningsSummary('demo', 1, { generateText });
+  const second = await getOrGenerateInningsSummary('demo', 1, { generateText });
+  assert.equal(first.summary.runs, 9);
+  assert.equal(first.summary.legalBalls, 6);
+  assert.equal(second.summary.narrative, 'The innings included a late boundary.');
+  assert.equal(generationCount, 1);
+  assert.equal(await InningsSummary.countDocuments({ matchId: 'demo', innings: 1 }), 1);
+});
+
 test('WebSocket sends commentary updates as a separate event without changing ball sequence state', async () => {
   await createMatch('commentary-live');
   const socket = openSocket('commentary-live');
@@ -811,4 +855,23 @@ test('WebSocket sends replay first and then flushes live events buffered during 
   socket.close();
   await raceFeed.close();
   await new Promise((resolve) => raceServer.close(resolve));
+});
+
+test('WebSocket rejects an origin outside its configured allow-list', async () => {
+  const server = createServer();
+  const feed = attachLiveFeed(server, { allowedOrigins: ['https://krikbuzz.example'], loadReplay: async () => [] });
+  server.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const url = `ws://127.0.0.1:${server.address().port}/ws?matchId=demo&since=0`;
+  const allowedSocket = new WebSocket(url, { origin: 'https://krikbuzz.example' });
+  await new Promise((resolve, reject) => {
+    allowedSocket.once('open', resolve);
+    allowedSocket.once('error', reject);
+  });
+  allowedSocket.close();
+  const deniedSocket = new WebSocket(url, { origin: 'https://unlisted.example' });
+  const deniedError = await new Promise((resolve) => deniedSocket.once('error', resolve));
+  assert.match(deniedError.message, /Unexpected server response: 403/);
+  await feed.close();
+  await new Promise((resolve) => server.close(resolve));
 });

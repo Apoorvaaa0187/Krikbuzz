@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { handleChatKeyDown } from './chatKeyboard.js';
+import { apiUrl } from '../api.js';
 
 async function readJson(response) {
   const data = await response.json().catch(() => ({}));
@@ -29,7 +30,7 @@ export default function FanChatPanel({ matchId, messages, isLoading, error, onSe
     setIsSending(true);
     setSendError('');
     try {
-      const data = await readJson(await fetch(`/api/matches/${encodeURIComponent(matchId)}/chat`, {
+      const data = await readJson(await fetch(apiUrl(`/api/matches/${encodeURIComponent(matchId)}/chat`), {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
         body: JSON.stringify({ text: cleanText }),

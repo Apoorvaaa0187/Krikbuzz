@@ -104,9 +104,9 @@ export function createSimulator({ broadcastBall = () => {}, onBallStored = () =>
 
   function start() {
     if (interval) return false;
-    void tickOnce().catch((error) => console.error(`Demo ball could not be stored: ${error.message}`));
+    void tickOnce().catch((error) => console.error(JSON.stringify({ level: 'error', event: 'demo-ball-store-failed', reason: error?.code || error?.name || 'storage-error' })));
     interval = setInterval(() => {
-      void tickOnce().catch((error) => console.error(`Demo ball could not be stored: ${error.message}`));
+      void tickOnce().catch((error) => console.error(JSON.stringify({ level: 'error', event: 'demo-ball-store-failed', reason: error?.code || error?.name || 'storage-error' })));
     }, intervalMs);
     return true;
   }

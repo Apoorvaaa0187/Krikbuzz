@@ -1,4 +1,5 @@
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+const DEFAULT_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
 export class GeminiUnavailableError extends Error {
   constructor(reason = 'provider-unavailable') {
@@ -16,6 +17,7 @@ function logGeminiIssue(operation, reason, details = {}) {
 export function createGeminiClient({
   apiKey = process.env.GEMINI_API_KEY,
   model = process.env.GEMINI_MODEL || DEFAULT_MODEL,
+  apiBaseUrl = process.env.GEMINI_API_BASE_URL || DEFAULT_API_BASE_URL,
   fetchImpl = globalThis.fetch,
   timeoutMs = 8000,
   logger = logGeminiIssue,
@@ -30,7 +32,7 @@ export function createGeminiClient({
       throw new GeminiUnavailableError('fetch-unavailable');
     }
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const endpoint = `${apiBaseUrl.replace(/\/+$/, '')}/models/${encodeURIComponent(model)}:generateContent`;
     try {
       const response = await fetchImpl(endpoint, {
         method: 'POST',

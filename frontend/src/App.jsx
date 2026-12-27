@@ -2,11 +2,14 @@ import { useEffect } from 'react';
 import AuthPage from './auth/AuthPage.jsx';
 import { AuthProvider, useAuth } from './auth/AuthContext.jsx';
 import LiveMatchCentre from './matches/LiveMatchCentre.jsx';
+import LatestNewsPage from './news/LatestNewsPage.jsx';
 
 function AccountDashboard() {
-  const { user, logout, isReady } = useAuth();
-  useEffect(() => { if (isReady && !user) window.location.replace('/login'); }, [isReady, user]);
-  if (!isReady || !user) return <PageMessage>Checking your account…</PageMessage>;
+  const { user, logout, isReady, authError, retryAuthCheck } = useAuth();
+  useEffect(() => { if (isReady && !user && !authError) window.location.replace('/login'); }, [isReady, user, authError]);
+  if (!isReady) return <PageMessage>Checking your account…</PageMessage>;
+  if (!user && authError) return <main className="grid min-h-screen place-items-center bg-[#07130f] px-6 text-white"><section className="max-w-md rounded-2xl border border-white/10 bg-white/[0.035] p-6 text-center"><h1 className="text-xl font-bold">Account check unavailable</h1><p className="mt-3 text-sm leading-6 text-white/70" role="alert">{authError}</p><button type="button" onClick={retryAuthCheck} className="nav-cta mt-5">Try again</button></section></main>;
+  if (!user) return <PageMessage>Opening sign in…</PageMessage>;
 
   return <main id="main-content" tabIndex={-1} className="min-h-screen bg-[#07130f] px-4 py-5 text-white sm:px-8 sm:py-8">
     <a className="skip-link" href="#main-content">Skip to account details</a>
@@ -14,6 +17,7 @@ function AccountDashboard() {
       <a href="/" className="brand-lockup" aria-label="Krikbuzz Live home"><span className="brand-mark" aria-hidden="true">K</span><span>Krikbuzz <span className="text-lime-300">Live</span></span></a>
       <nav aria-label="Account navigation" className="site-nav">
         <a href="/" className="nav-link">Live match</a>
+        <a href="/news" className="nav-link">Latest News</a>
         <button onClick={() => { logout(); window.location.assign('/'); }} className="nav-button">Log out</button>
       </nav>
     </header>
@@ -35,6 +39,7 @@ function RouteView() {
   const path = window.location.pathname;
   if (path === '/login' || path === '/signup') return <AuthPage mode={path.slice(1)} />;
   if (path === '/dashboard') return <AccountDashboard />;
+  if (path === '/news') return <LatestNewsPage />;
   return <LiveMatchCentre />;
 }
 

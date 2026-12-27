@@ -22,7 +22,7 @@ Set `JWT_SECRET` to a long random value before using authentication. For example
 
 Fan chat uses Gemini for moderation. Set `GEMINI_API_KEY` to a Google AI Studio API key in `.env`; `GEMINI_MODEL` defaults to `gemini-3.5-flash-lite`. The server makes a moderation request with an eight-second timeout before saving. If the key is missing, the request times out, or Gemini returns an invalid result, chat fails closed with HTTP 503 and no message is saved. The key stays on the backend and is never sent to the browser. Safe backend logs identify missing configuration, timeouts, network failures, and provider HTTP status without logging credentials or response bodies.
 
-Environment variable names: `PORT`, `MONGODB_URI`, `JWT_SECRET`, `GEMINI_API_KEY`, `GEMINI_MODEL`, and `VITE_API_BASE_URL`. Only the backend reads Gemini credentials. `.env.example` contains placeholders, not working credentials.
+Environment variable names: `PORT`, `MONGODB_URI`, `JWT_SECRET`, `FRONTEND_ORIGINS`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_API_BASE_URL`, `CRICKET_NEWS_RSS_URL`, and `VITE_API_BASE_URL`. Only the backend reads Gemini credentials. `.env.example` contains placeholders and local defaults, not working credentials.
 
 ## Run
 
@@ -71,6 +71,15 @@ The Fan Zone displays chronological history, live WebSocket updates, and server 
 - `POST /api/matches/:id/ask` requires a valid Bearer token and accepts `{ "question": "Who is currently batting?" }`. It returns `{ "answer": "..." }`; questions are limited to 300 characters. Answers use saved match metadata, computed scoreboard totals, recent persisted deliveries, leaderboard data, and the signed-in user’s predictions. If those records cannot support an answer, Ask Match says that the information is unavailable.
 - `GEMINI_API_KEY` and `GEMINI_MODEL` are shared by moderation, commentary, and Ask Match. Keep the key in the ignored project-root `.env`; never put it in `.env.example` or frontend variables. Moderation and commentary use an eight-second timeout; Ask Match uses twelve seconds. Gemini errors are logged with safe reason/status details, while the API returns a generic error without provider details.
 
+## Latest cricket news
+
+The `/news` page displays recent BBC Sport Cricket headlines and short RSS excerpts, with links to the publisher’s article. It does not scrape article pages or reproduce full stories. The official BBC developer feed listing identifies the cricket RSS feed: [BBC Sport feeds](https://support.bbc.co.uk/platform/feeds/SportFeeds.htm).
+
+- `GET /api/news` returns `{ "items": [...], "lastSuccessfulRefresh": "...", "stale": false, "error": null }`. Each item contains `title`, `description`, `url`, `source`, `publishedAt`, and optional `imageUrl`.
+- `GET /api/news?refresh=1` asks the backend to refresh immediately. The cache otherwise refreshes every ten minutes and is shared across requests in the backend process.
+- When the feed is unreachable, existing cached stories remain visible with `stale: true` and `error: "source-unavailable"`. If there is no successful cache yet, the page shows an unavailable state instead of inventing headlines.
+- `CRICKET_NEWS_RSS_URL` defaults to `https://feeds.bbci.co.uk/sport/cricket/rss.xml`. Set it only to a trusted RSS feed URL. The frontend never calls the publisher directly.
+
 ## Authentication
 
 - `POST /api/auth/signup` accepts `{ "name", "email", "password" }`, creates a fan account, and returns `{ "token", "user" }`.
@@ -85,6 +94,7 @@ Passwords are hashed with bcryptjs (the bcrypt password hashing algorithm). Pass
 | Method and path | Access | Successful response |
 | --- | --- | --- |
 | `GET /api/health` | Public; database-independent | Exactly `{ "status": "ok" }` |
+| `GET /api/news[?refresh=1]` | Public | `{ "items": [...], "lastSuccessfulRefresh", "stale", "error" }` |
 | `POST /api/auth/signup` | Public | HTTP 201 `{ "token", "user" }`; role is always `fan` |
 | `POST /api/auth/login` | Public | HTTP 200 `{ "token", "user" }` |
 | `GET /api/matches` | Public | `{ "matches": [...] }` with persisted scoreboard values |
@@ -121,6 +131,9 @@ Run all checks with `npm test --prefix backend`, `npm test --prefix frontend`, a
 - `backend/src/controllers/chatController.js` and `backend/src/services/chatService.js` — validate chat requests, enforce fan access and rate limits, save messages, and paginate history.
 - `backend/src/services/geminiModeration.js` — calls Gemini with a short timeout and fails closed when moderation is unavailable.
 - `backend/src/services/geminiClient.js` — shared Gemini `generateContent` client for moderation, commentary, and Ask Match, with safe provider diagnostics.
+- `backend/src/services/newsService.js` — reads BBC Sport Cricket RSS, sanitizes and sorts headline metadata, and keeps a ten-minute cache with stale fallback.
+- `backend/src/controllers/newsController.js` — serves cached news and explicit refresh requests through `GET /api/news`.
+- `frontend/src/news/LatestNewsPage.jsx` — renders the responsive headlines page with source links, refresh, and feed status.
 - `backend/src/services/aiCommentary.js` — asynchronously claims stored balls, persists generated commentary or keeps the fallback, and broadcasts updates.
 - `backend/src/services/askMatchService.js` and `backend/src/controllers/askMatchController.js` — build a bounded MongoDB evidence snapshot and serve authenticated Ask Match questions.
 - `backend/src/routes/matches.js` — provides match list and ball replay REST endpoints.
@@ -138,6 +151,7 @@ Run all checks with `npm test --prefix backend`, `npm test --prefix frontend`, a
 - `frontend/src/main.jsx` — React entry point and global stylesheet import.
 - `frontend/src/App.jsx` — live match centre route and the existing account dashboard/auth pages.
 - `frontend/src/matches/LiveMatchCentre.jsx` — real scoreboard, commentary feed, connection status, and reconnecting browser client.
+- `frontend/src/matches/analytics.js` and `MatchAnalytics.jsx` — deterministic momentum and over DNA from the same stored ball history and live persisted ball events.
 - `frontend/src/matches/FanChatPanel.jsx` — accessible Fan Zone chat input, history, and request error display.
 - `frontend/src/matches/chatKeyboard.js` and `frontend/test/chatKeyboard.test.js` — Enter/Shift+Enter behavior and its small Node test suite.
 - `frontend/src/matches/AskMatchPanel.jsx` — accessible authenticated question form and concise answer history.
@@ -145,3 +159,33 @@ Run all checks with `npm test --prefix backend`, `npm test --prefix frontend`, a
 - `frontend/src/auth/AuthPage.jsx` — responsive signup and login form with API errors.
 - `frontend/src/styles.css` — Tailwind import and small global styles.
 - `frontend/vite.config.js` — React/Tailwind plugins, dev server, and API proxy.
+
+## Live analytics and notifications
+
+The live match centre derives momentum and Over DNA from the ordered ball records returned by `GET /api/matches/:id/balls`, then appends only newer persisted ball events from `/ws`. Refresh loads the same database records and reconstructs the views. Momentum is a deterministic recent-delivery index, not a win probability. The last 12 deliveries are scored as `runs including extras × 1.5 + boundary bonus 3 + extra runs × 0.5 − wickets × 12 − legal dot penalty 1.5`; the average event impact is scaled around 50 and clamped to 0–100. The graph shows the rolling score for the most recent 60 deliveries. Direction changes only when the index moves by more than two points.
+
+Over DNA groups deliveries by innings and over. Runs include all extras. Legal-ball count and dots use `legalDelivery`, so wides and no-balls remain visible in the over and run distribution but do not consume a legal-ball slot. Completed overs appear in the recent timeline; the active partial over is shown separately. Each saved wicket creates one in-app notification, and the innings-complete notification is emitted when the first saved ball of the next innings arrives. Reconnect replay is sequence-deduplicated before notification handling.
+
+When a later innings begins, signed-in users can request an AI recap for a completed innings. The server composes the prompt from stored deliveries and computed totals, stores the result by match and innings, and reuses it when the source sequence has not changed. Score totals shown next to the narrative come directly from MongoDB. If Gemini is unavailable or returns unsafe numeric claims, the API returns a safe 503 rather than fabricating an AI recap.
+
+The production frontend registers a service worker that caches only same-origin static assets under `/assets/`, `/icons/`, and the web manifest. It deliberately excludes `/api/`, `/ws`, and page navigations, so authenticated API responses are never cached.
+
+## Production deployment (Vercel + Render + MongoDB Atlas)
+
+1. **MongoDB Atlas:** create a database and a least-privilege application user. Add Render’s outbound IP ranges to the Atlas Network Access allow-list, then copy the SRV connection URI. Keep the database password in Render environment settings, not Git.
+2. **Render:** create a Blueprint from this repository using `render.yaml`. Set `MONGODB_URI`, `JWT_SECRET`, `GEMINI_API_KEY`, and `FRONTEND_ORIGINS` in the Render service settings. Use the exact deployed Vercel origin in `FRONTEND_ORIGINS` (comma-separated if multiple origins are required). Render supplies `PORT`; the backend listens on it. The health check is `/api/health`; WebSockets use `wss://<render-service>/ws`.
+3. **Vercel:** import the repository with the repository root as the project root so `vercel.json` is used. Set `VITE_API_BASE_URL` to the deployed Render service origin, such as `https://krikbuzz-live-api.onrender.com` (no `/api` suffix), and deploy. Vite embeds this value at build time; redeploy after changing it.
+4. **Allow the frontend:** add the exact Vercel production origin (and any chosen preview origin) to Render’s `FRONTEND_ORIGINS`, then redeploy the backend. The API and WebSocket service both reject browser origins outside this list. Local development defaults allow `http://localhost:5173` and `http://127.0.0.1:5173`.
+5. **Verify:** visit the Render `/api/health` URL; sign up and log in from Vercel; confirm `/api/auth/me`, live ball events, and `wss` in browser DevTools. Check Render logs for MongoDB connectivity and simulator startup. A successful deploy cannot be claimed until those checks pass in the deployed services.
+
+Gemini uses `GEMINI_MODEL` and `GEMINI_API_BASE_URL`; the default API base is Google’s Gemini v1beta endpoint. Provider quota errors such as HTTP 429 are not bypassed. Moderation remains fail-closed, and commentary/Ask Match/summary report safe unavailable states when the configured provider cannot respond.
+
+## Additional endpoint
+
+- `GET /api/matches/:id/summary?innings=1` requires a Bearer token and returns a persisted AI recap for a completed innings. It returns 400 for an invalid innings number, 401 for missing/invalid auth, 404 when there are no saved deliveries, 409 while the innings is still active, and 503 when Gemini cannot provide a safe recap.
+
+## Deployment configuration files
+
+- `render.yaml` defines the Node backend service, build/start commands, health check, and environment variable names. Values marked `sync: false` must be entered in Render’s dashboard.
+- `vercel.json` builds `frontend/dist` and rewrites client routes such as `/dashboard` to the SPA entry point.
+- `frontend/public/manifest.webmanifest`, `frontend/public/sw.js`, and `frontend/public/icons/krikbuzz-icon.svg` provide install metadata and static-only caching.

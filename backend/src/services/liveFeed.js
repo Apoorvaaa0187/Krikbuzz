@@ -18,7 +18,7 @@ function sendCommentary(client, commentary) {
 }
 
 /** Attach /ws and replay persisted balls before flushing events buffered during replay. */
-export function attachLiveFeed(server, { loadReplay, onSubscribed } = {}) {
+export function attachLiveFeed(server, { loadReplay, onSubscribed, allowedOrigins } = {}) {
   const webSocketServer = new WebSocketServer({ noServer: true });
   const subscribers = new Map();
   const readReplay = loadReplay || ((matchId, since) => Ball.find({ matchId, seq: { $gt: since } }).sort({ seq: 1 }).lean());
@@ -32,6 +32,13 @@ export function attachLiveFeed(server, { loadReplay, onSubscribed } = {}) {
       return;
     }
     if (url.pathname !== '/ws') {
+      socket.destroy();
+      return;
+    }
+
+    const origin = request.headers.origin;
+    if (origin && allowedOrigins && !allowedOrigins.includes(origin)) {
+      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       socket.destroy();
       return;
     }

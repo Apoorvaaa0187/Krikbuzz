@@ -88,6 +88,13 @@ test('login returns a token for correct credentials and rejects a wrong password
   assert.equal(failure.response.status, 401);
 });
 
+test('GET /api/auth/me returns the public user for a valid token', async () => {
+  const signup = await request('/api/auth/signup', { method: 'POST', body: fanInput });
+  const currentUser = await request('/api/auth/me', { token: signup.data.token });
+  assert.equal(currentUser.response.status, 200);
+  assert.deepEqual(currentUser.data.user, signup.data.user);
+});
+
 test('missing and invalid JWTs are rejected with 401', async () => {
   const missing = await request('/api/auth/me');
   assert.equal(missing.response.status, 401);
@@ -96,6 +103,16 @@ test('missing and invalid JWTs are rejected with 401', async () => {
     headers: { authorization: 'Bearer definitely-not-a-jwt' },
   });
   assert.equal(invalid.status, 401);
+});
+
+test('API CORS allows the configured local frontend and rejects unknown origins', async () => {
+  const allowed = await fetch(`${baseUrl}/api/health`, { headers: { origin: 'http://localhost:5173' } });
+  assert.equal(allowed.status, 200);
+  assert.equal(allowed.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+
+  const rejected = await fetch(`${baseUrl}/api/health`, { headers: { origin: 'https://unlisted.example' } });
+  assert.equal(rejected.status, 403);
+  assert.equal(rejected.headers.get('access-control-allow-origin'), null);
 });
 
 test('a fan cannot access the admin route', async () => {

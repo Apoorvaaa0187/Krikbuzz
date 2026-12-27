@@ -3,9 +3,11 @@ import { useAuth } from '../auth/AuthContext.jsx';
 import AskMatchPanel from './AskMatchPanel.jsx';
 import FanChatPanel from './FanChatPanel.jsx';
 import PredictionsPanel from './PredictionsPanel.jsx';
+import { MatchAnalytics } from './MatchAnalytics.jsx';
+import { apiUrl, webSocketUrl } from '../api.js';
 
 async function getJson(path) {
-  const response = await fetch(path);
+  const response = await fetch(apiUrl(path));
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.message || 'Could not load match data.');
   return data;
@@ -50,6 +52,9 @@ export default function LiveMatchCentre() {
   const [error, setError] = useState('');
   const [connection, setConnection] = useState('connecting');
   const lastSeq = useRef(0);
+  const ballsRef = useRef([]);
+  const notificationIds = useRef(new Set());
+  const [notifications, setNotifications] = useState([]);
   const scoreboard = useMemo(() => match ? scoreFromBalls(match, balls) : null, [match, balls]);
   const nextPredictionOver = useMemo(() => {
     if (!scoreboard) return 1;
@@ -88,16 +93,16 @@ export default function LiveMatchCentre() {
         const orderedBalls = history.balls.sort((first, second) => first.seq - second.seq);
         setMatch(selectedMatch);
         setBalls(orderedBalls);
+        ballsRef.current = orderedBalls;
         lastSeq.current = orderedBalls.at(-1)?.seq || 0;
         setIsLoading(false);
         void loadChatHistory(selectedMatch.matchId);
 
-        const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const url = `${scheme}//${window.location.host}/ws?matchId=${encodeURIComponent(selectedMatch.matchId)}&since=${lastSeq.current}`;
         function connect() {
           if (cancelled) return;
           setConnection(webSocket ? 'reconnecting' : 'connecting');
-          webSocket = new WebSocket(url.replace(/since=\d+/, `since=${lastSeq.current}`));
+          const url = webSocketUrl(`/ws?matchId=${encodeURIComponent(selectedMatch.matchId)}&since=${lastSeq.current}`);
+          webSocket = new WebSocket(url);
           webSocket.onopen = () => setConnection('live');
           webSocket.onmessage = (event) => {
             try {
@@ -112,9 +117,21 @@ export default function LiveMatchCentre() {
                   : ball));
                 return;
               }
-              if (message.type === 'ball' && Number.isSafeInteger(message.seq) && message.seq > lastSeq.current) {
+              if (message.type === 'ball' && Number.isSafeInteger(message.seq) && message.seq > lastSeq.current && message.ball) {
+                const previousInnings = ballsRef.current.reduce((max, ball) => Math.max(max, ball.innings), 0);
+                const addNotification = (id, text) => {
+                  const key = `${selectedMatch.matchId}:${id}`;
+                  if (notificationIds.current.has(key)) return;
+                  notificationIds.current.add(key);
+                  setNotifications((existing) => [{ id: key, text }, ...existing].slice(0, 4));
+                };
+                if (previousInnings > 0 && message.ball.innings > previousInnings) {
+                  addNotification(`innings-${previousInnings}`, `Innings ${previousInnings} is complete.`);
+                }
+                if (message.ball.wickets?.length) addNotification(`wicket-${message.seq}`, `Wicket in innings ${message.ball.innings}, over ${message.ball.over}.`);
                 lastSeq.current = message.seq;
-                setBalls((existing) => [...existing, message.ball]);
+                ballsRef.current = [...ballsRef.current, message.ball];
+                setBalls(ballsRef.current);
               }
             } catch {
               setConnection('error');
@@ -167,6 +184,10 @@ export default function LiveMatchCentre() {
         <span>Krikbuzz <span className="text-lime-300">Live</span></span>
       </a>
       <nav aria-label="Main navigation" className="site-nav">
+        <a href="#scoreboard" className="nav-link">Live Match</a>
+        <a href="#match-insights" className="nav-link">Insights</a>
+        <a href="#fan-zone" className="nav-link">Fan Zone</a>
+        <a href="/news" className="nav-link">Latest News</a>
         <span className={`connection-pill connection-${connection}`} role="status" aria-live="polite">
           <span className="connection-dot" aria-hidden="true" />{connectionLabel(connection)}
         </span>
@@ -190,7 +211,7 @@ export default function LiveMatchCentre() {
       </section>}
 
       {!isLoading && !error && match && scoreboard && <>
-        <section className="scoreboard-card" aria-labelledby="match-title">
+        <section id="scoreboard" className="scoreboard-card" aria-labelledby="match-title">
           <div className="scoreboard-topline">
             <div>
               <span className="demo-badge"><span className="live-dot" aria-hidden="true" />LIVE DEMO MATCH</span>
@@ -204,7 +225,7 @@ export default function LiveMatchCentre() {
             <TeamBlock name={scoreboard.battingTeam} label="Batting" align="left" />
             <div className="score-display" role="group" aria-label={`Score ${scoreboard.runs} runs for ${scoreboard.wickets} wickets after ${scoreboard.overs} overs`}>
               <div className="score-label">LIVE SCORE</div>
-              <div className="score-value" aria-live="off">{scoreboard.runs}<span>/</span>{scoreboard.wickets}</div>
+              <div key={`${scoreboard.runs}-${scoreboard.wickets}`} className="score-value" aria-live="off">{scoreboard.runs}<span>/</span>{scoreboard.wickets}</div>
               <div className="score-overs">{scoreboard.overs} overs</div>
             </div>
             <TeamBlock name={scoreboard.bowlingTeam} label="Bowling" align="right" />
@@ -213,11 +234,18 @@ export default function LiveMatchCentre() {
           <dl className="score-metrics" aria-label="Current innings statistics">
             <div><dt>Run rate</dt><dd>{scoreboard.runRate}</dd></div>
             <div><dt>Legal balls</dt><dd>{scoreboard.legalBalls}</dd></div>
+            <div><dt>Current over</dt><dd>{balls.filter((ball) => ball.innings === scoreboard.currentInnings).at(-1)?.over || 1}</dd></div>
             <div><dt>Match status</dt><dd>{match.status === 'LIVE' ? 'In progress' : match.status}</dd></div>
           </dl>
+          <div className="recent-ball-sequence" aria-label="Recent ball sequence">
+            <span className="recent-ball-title">Recent balls</span>
+            {balls.slice(-6).map((ball) => <span key={ball.seq} className={`recent-ball ${ball.wickets?.length ? 'recent-ball-wicket' : ''}`} aria-label={`Over ${ball.over}, ball ${ball.ball}, sequence ${ball.seq}: ${ball.runs + (ball.extras?.runs || 0)} runs${ball.wickets?.length ? ', wicket' : ''}`}>
+              {ball.wickets?.length ? 'W' : ball.extras?.type === 'wide' ? 'Wd' : ball.extras?.type === 'no-ball' ? 'Nb' : ball.runs + (ball.extras?.runs || 0)}
+            </span>)}
+          </div>
         </section>
 
-        <AskMatchPanel matchId={match.matchId} />
+        {notifications.length > 0 && <section className="live-notifications" aria-label="Match notifications" role="status" aria-live="polite">{notifications.map((notification) => <div key={notification.id} className="live-notification"><span>{notification.text}</span><button type="button" aria-label={`Dismiss notification: ${notification.text}`} onClick={() => setNotifications((current) => current.filter((item) => item.id !== notification.id))}>Dismiss</button></div>)}</section>}
 
         <section className="match-grid" aria-label="Live match features">
           <div className="match-column match-column-commentary">
@@ -228,14 +256,24 @@ export default function LiveMatchCentre() {
               </div>
               {balls.length === 0
                 ? <div className="empty-state">Waiting for the first delivery…</div>
-                : <ol className="commentary-list" aria-label="Recent ball-by-ball commentary">
-                  {balls.slice(-60).reverse().map((ball) => <CommentaryRow key={`${ball.matchId}-${ball.seq}`} ball={ball} currentInnings={scoreboard.currentInnings} />)}
-                </ol>}
+                : <>
+                  <ol className="commentary-list" aria-label="Latest ball-by-ball commentary">
+                    {balls.slice(-12).reverse().map((ball) => <CommentaryRow key={`${ball.matchId}-${ball.seq}`} ball={ball} currentInnings={scoreboard.currentInnings} />)}
+                  </ol>
+                  {balls.length > 12 && <details className="older-commentary">
+                    <summary>Show {balls.length - 12} earlier deliveries</summary>
+                    <ol className="commentary-list" aria-label="Earlier ball-by-ball commentary">
+                      {balls.slice(0, -12).reverse().map((ball) => <CommentaryRow key={`${ball.matchId}-${ball.seq}`} ball={ball} currentInnings={scoreboard.currentInnings} />)}
+                    </ol>
+                  </details>}
+                </>}
             </section>
-            <InningsSummary match={match} innings={scoreboard.innings} />
+            <div id="match-insights"><MatchAnalytics balls={balls} currentInnings={scoreboard.currentInnings} /></div>
+            <InningsSummary match={match} matchId={match.matchId} innings={scoreboard.innings} currentInnings={scoreboard.currentInnings} />
           </div>
 
-          <aside className="match-column match-column-fan" aria-label="Fan features">
+          <aside id="fan-zone" className="match-column match-column-fan" aria-label="Fan Zone">
+            <PredictionsPanel matchId={match.matchId} innings={scoreboard.currentInnings} over={nextPredictionOver} lastSeq={balls.at(-1)?.seq || 0} />
             <FanChatPanel
               matchId={match.matchId}
               messages={chatMessages}
@@ -243,7 +281,7 @@ export default function LiveMatchCentre() {
               error={chatError}
               onSendMessage={(message) => setChatMessages((existing) => mergeChatMessages(existing, [message]))}
             />
-            <PredictionsPanel matchId={match.matchId} innings={scoreboard.currentInnings} over={nextPredictionOver} lastSeq={balls.at(-1)?.seq || 0} />
+            <AskMatchPanel matchId={match.matchId} />
           </aside>
         </section>
       </>}
@@ -279,6 +317,7 @@ function CommentaryRow({ ball, currentInnings }) {
         <span className="sequence-tag">#{ball.seq}</span>
         {ball.innings !== currentInnings && <span className="commentary-innings">INN {ball.innings}</span>}
         {isWicket && <span className="wicket-tag">Wicket</span>}
+        {ball.aiCommentaryStatus === 'generated' && <span className="sequence-tag">AI commentary</span>}
         {extraLabel && <span className="extra-tag">{extraLabel}</span>}
         {totalRuns > 0 && <span className="run-tag">{totalRuns} run{totalRuns === 1 ? '' : 's'} total</span>}
       </div>
@@ -288,13 +327,40 @@ function CommentaryRow({ ball, currentInnings }) {
   </li>;
 }
 
-function InningsSummary({ match, innings }) {
+function InningsSummary({ match, matchId, innings, currentInnings }) {
+  const { user, token } = useAuth();
+  const [summaries, setSummaries] = useState({});
+  const [summaryLoading, setSummaryLoading] = useState(null);
+  const [summaryError, setSummaryError] = useState('');
+
+  async function loadSummary(number) {
+    if (!token || summaryLoading) return;
+    setSummaryLoading(number);
+    setSummaryError('');
+    try {
+      const response = await fetch(apiUrl(`/api/matches/${encodeURIComponent(matchId)}/summary?innings=${number}`), {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'Could not load this innings summary.');
+      setSummaries((existing) => ({ ...existing, [number]: data.summary }));
+    } catch (requestError) {
+      setSummaryError(requestError.message);
+    } finally {
+      setSummaryLoading(null);
+    }
+  }
+
   return <section className="panel summary-panel" aria-labelledby="innings-summary-title">
     <div className="panel-heading"><div><p className="eyebrow">Match overview</p><h2 id="innings-summary-title">Innings summary</h2></div></div>
     <div className="summary-list">{innings.map((score) => <article key={score.innings} className="summary-row">
       <div><p className="summary-overline">Innings {score.innings}</p><h3>{score.innings % 2 ? match.teamA : match.teamB}</h3></div>
       <div className="summary-score"><strong>{score.runs}/{score.wickets}</strong><span>{score.overs} overs</span></div>
+      {score.innings < currentInnings && <button type="button" disabled={!user || summaryLoading !== null} onClick={() => void loadSummary(score.innings)} className="summary-ai-button">{summaryLoading === score.innings ? 'Writing…' : summaries[score.innings] ? 'Refresh AI recap' : 'AI recap'}</button>}
+      {summaries[score.innings] && <div className="innings-ai-summary"><p className="text-sm leading-5 text-white/80">{summaries[score.innings].narrative}</p><p className="mt-2 text-[10px] text-white/60">Database score: {summaries[score.innings].runs}/{summaries[score.innings].wickets} · {summaries[score.innings].overs} overs · RR {summaries[score.innings].runRate}</p></div>}
     </article>)}</div>
+    {!user && <p className="px-4 pb-3 text-xs text-white/60"><a href="/login" className="text-lime-200 hover:text-lime-100">Log in</a> to generate an AI recap after an innings ends.</p>}
+    {summaryError && <p className="px-4 pb-3 text-xs text-rose-200" role="alert">{summaryError}</p>}
   </section>;
 }
 
