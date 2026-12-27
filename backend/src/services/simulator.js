@@ -2,6 +2,8 @@ import Ball from '../models/Ball.js';
 import Match from '../models/Match.js';
 import { calculateInningsScore } from './scoreboard.js';
 import { createBallRecord, createDeliveryEvent } from './deliveryFactory.js';
+import { scoreCompletedPredictions, scoreEndedInnings, scorePredictionOver } from './predictionService.js';
+import { withMatchLock } from './matchLock.js';
 
 export const DEMO_MATCH_ID = 'demo';
 const TEAM_A = 'New Zealand';
@@ -25,49 +27,76 @@ export async function ensureDemoMatch() {
   return match;
 }
 
-export function createSimulator({ broadcastBall = () => {}, intervalMs = 3000, random = Math.random } = {}) {
+export function createSimulator({ broadcastBall = () => {}, onBallStored = () => {}, intervalMs = 3000, random = Math.random } = {}) {
   let interval = null;
   let tickInProgress = false;
 
-  async function tickOnce() {
+  async function tickOnce(matchId = DEMO_MATCH_ID) {
     if (tickInProgress) return null;
     tickInProgress = true;
     try {
-      const match = await Match.findOne({ matchId: DEMO_MATCH_ID });
-      if (!match || match.status !== 'LIVE') return null;
+      return await withMatchLock(matchId, async () => {
+        const match = await Match.findOne({ matchId });
+        if (!match || match.status !== 'LIVE') return null;
 
-      const inningsBalls = await Ball.find({ matchId: DEMO_MATCH_ID, innings: match.currentInnings }).sort({ seq: 1 }).lean();
-      const score = calculateInningsScore(inningsBalls);
-      if (score.wickets >= 10 || score.legalBalls >= match.oversLimit * 6) {
-        await Match.updateOne({ matchId: DEMO_MATCH_ID, currentInnings: match.currentInnings }, { $inc: { currentInnings: 1 } });
-        return null;
-      }
+        const inningsBalls = await Ball.find({ matchId, innings: match.currentInnings }).sort({ seq: 1 }).lean();
+        const score = calculateInningsScore(inningsBalls);
+        await scoreCompletedPredictions({
+          matchId,
+          currentInnings: match.currentInnings,
+          currentInningsEnded: score.wickets >= 10 || score.legalBalls >= match.oversLimit * 6,
+        });
+        if (score.wickets >= 10 || score.legalBalls >= match.oversLimit * 6) {
+          await scoreEndedInnings(matchId, match.currentInnings);
+          await Match.updateOne({ matchId, currentInnings: match.currentInnings }, { $inc: { currentInnings: 1 } });
+          return null;
+        }
 
-      const updatedMatch = await Match.findOneAndUpdate(
-        { matchId: DEMO_MATCH_ID },
-        { $inc: { nextSeq: 1 } },
-        { returnDocument: 'after' },
-      );
-      const seq = updatedMatch.nextSeq - 1;
-      const event = createDeliveryEvent(random);
-      const record = createBallRecord({
-        matchId: DEMO_MATCH_ID,
-        seq,
-        innings: match.currentInnings,
-        legalBalls: score.legalBalls,
-        event,
-        random,
+        const updatedMatch = await Match.findOneAndUpdate(
+          { matchId },
+          { $inc: { nextSeq: 1 } },
+          { returnDocument: 'after' },
+        );
+        const seq = updatedMatch.nextSeq - 1;
+        const event = createDeliveryEvent(random);
+        const record = createBallRecord({
+          matchId,
+          seq,
+          innings: match.currentInnings,
+          legalBalls: score.legalBalls,
+          event,
+          random,
+        });
+        const storedBall = await Ball.create(record);
+        const publicBall = storedBall.toObject();
+
+        const updatedScore = calculateInningsScore([...inningsBalls, publicBall]);
+        const inningsEnded = updatedScore.wickets >= 10 || updatedScore.legalBalls >= match.oversLimit * 6;
+        await scorePredictionOver({
+          matchId,
+          innings: match.currentInnings,
+          over: publicBall.over,
+          inningsEnded,
+        });
+        if (inningsEnded) {
+          await scoreEndedInnings(matchId, match.currentInnings);
+          await Match.updateOne({ matchId, currentInnings: match.currentInnings }, { $inc: { currentInnings: 1 } });
+        }
+
+        // Only persisted balls are broadcast. Reconnecting clients can replay from MongoDB.
+        broadcastBall(publicBall);
+        // Background work starts after the live delivery has been broadcast and is never awaited.
+        queueMicrotask(() => {
+          try {
+            void Promise.resolve(onBallStored(publicBall)).catch(() => {
+              console.error('[ai-commentary] could not queue stored ball', { matchId: publicBall.matchId, ballSeq: publicBall.seq });
+            });
+          } catch {
+            console.error('[ai-commentary] could not queue stored ball', { matchId: publicBall.matchId, ballSeq: publicBall.seq });
+          }
+        });
+        return publicBall;
       });
-      const storedBall = await Ball.create(record);
-      const publicBall = storedBall.toObject();
-
-      const updatedScore = calculateInningsScore([...inningsBalls, publicBall]);
-      if (updatedScore.wickets >= 10 || updatedScore.legalBalls >= match.oversLimit * 6) {
-        await Match.updateOne({ matchId: DEMO_MATCH_ID, currentInnings: match.currentInnings }, { $inc: { currentInnings: 1 } });
-      }
-      // Only persisted balls are broadcast. Reconnecting clients can replay from MongoDB.
-      broadcastBall(publicBall);
-      return publicBall;
     } finally {
       tickInProgress = false;
     }

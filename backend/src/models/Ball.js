@@ -30,6 +30,7 @@ const ballSchema = new mongoose.Schema(
     wickets: { type: [wicketSchema], default: [] },
     legalDelivery: { type: Boolean, required: true, default: true },
     commentary: { type: String, required: true },
+    aiCommentaryStatus: { type: String, enum: ['pending', 'generating', 'generated', 'fallback'], default: 'pending', index: true },
     timestamp: { type: Date, default: Date.now },
   },
   { versionKey: false },

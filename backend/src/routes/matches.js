@@ -1,11 +1,19 @@
 import { Router } from 'express';
 import { requireDatabase } from '../middleware/requireDatabase.js';
 import { listBallsSince, listMatches } from '../services/matchService.js';
+import predictionsRouter from './predictions.js';
+import { readLeaderboard } from '../controllers/predictionController.js';
+import { createChatRouter } from '../controllers/chatController.js';
+import { createAskMatchRouter } from '../controllers/askMatchController.js';
+import { authenticate } from '../middleware/authenticate.js';
+import { authorizeRole } from '../middleware/authorizeRole.js';
+import Match from '../models/Match.js';
 
-const matchesRouter = Router();
-matchesRouter.use(requireDatabase);
+export function createMatchesRouter({ moderateChat, broadcastChatMessage, answerQuestion, simulateDelivery } = {}) {
+  const matchesRouter = Router();
+  matchesRouter.use(requireDatabase);
 
-matchesRouter.get('/', async (_request, response, next) => {
+  matchesRouter.get('/', async (_request, response, next) => {
   try {
     response.json({ matches: await listMatches() });
   } catch (error) {
@@ -13,7 +21,7 @@ matchesRouter.get('/', async (_request, response, next) => {
   }
 });
 
-matchesRouter.get('/:id/balls', async (request, response, next) => {
+  matchesRouter.get('/:id/balls', async (request, response, next) => {
   const sinceText = request.query.since ?? '0';
   const since = Number(sinceText);
   if (!Number.isSafeInteger(since) || since < 0) {
@@ -29,4 +37,30 @@ matchesRouter.get('/:id/balls', async (request, response, next) => {
   }
 });
 
-export default matchesRouter;
+  matchesRouter.post('/:id/simulate', authenticate, authorizeRole('admin'), async (request, response, next) => {
+    try {
+      if (!(await Match.exists({ matchId: request.params.id }))) {
+        return response.status(404).json({ message: 'Match not found.' });
+      }
+      if (typeof simulateDelivery !== 'function') {
+        return response.status(503).json({ message: 'Manual simulation is unavailable.' });
+      }
+      const ball = await simulateDelivery(request.params.id);
+      if (!ball) {
+        return response.status(409).json({ message: 'A delivery could not be simulated because the match is not live or a delivery is already in progress.' });
+      }
+      return response.status(201).json({ ball });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  matchesRouter.get('/:id/leaderboard', readLeaderboard);
+  matchesRouter.use('/:id/predictions', predictionsRouter);
+  matchesRouter.use('/:id/chat', createChatRouter({ moderateChat, broadcastChatMessage }));
+  matchesRouter.use('/:id/ask', createAskMatchRouter({ answerQuestion }));
+
+  return matchesRouter;
+}
+
+export default createMatchesRouter();

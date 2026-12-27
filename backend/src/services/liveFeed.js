@@ -7,6 +7,16 @@ function sendBall(client, ball) {
   client.lastSeq = ball.seq;
 }
 
+function sendChat(client, message) {
+  if (client.webSocket.readyState !== WebSocket.OPEN) return;
+  client.webSocket.send(JSON.stringify({ type: 'chat', message }));
+}
+
+function sendCommentary(client, commentary) {
+  if (client.webSocket.readyState !== WebSocket.OPEN) return;
+  client.webSocket.send(JSON.stringify({ type: 'commentary', ...commentary }));
+}
+
 /** Attach /ws and replay persisted balls before flushing events buffered during replay. */
 export function attachLiveFeed(server, { loadReplay, onSubscribed } = {}) {
   const webSocketServer = new WebSocketServer({ noServer: true });
@@ -36,7 +46,7 @@ export function attachLiveFeed(server, { loadReplay, onSubscribed } = {}) {
     }
 
     webSocketServer.handleUpgrade(request, socket, head, (webSocket) => {
-      const client = { webSocket, matchId, lastSeq: since, ready: false, buffer: [] };
+      const client = { webSocket, matchId, lastSeq: since, ready: false, buffer: [], chatBuffer: [], commentaryBuffer: [] };
       if (!subscribers.has(matchId)) subscribers.set(matchId, new Set());
       subscribers.get(matchId).add(client);
       webSocket.on('close', () => {
@@ -57,6 +67,12 @@ export function attachLiveFeed(server, { loadReplay, onSubscribed } = {}) {
           client.buffer.sort((a, b) => a.seq - b.seq);
           for (const ball of client.buffer) sendBall(client, ball);
           client.buffer = [];
+          client.ready = true;
+          for (const message of client.chatBuffer) sendChat(client, message);
+          client.chatBuffer = [];
+          client.commentaryBuffer.sort((first, second) => first.ballSeq - second.ballSeq);
+          for (const commentary of client.commentaryBuffer) sendCommentary(client, commentary);
+          client.commentaryBuffer = [];
         })
         .catch(() => webSocket.close(1011, 'Could not load match replay'));
     });
@@ -69,8 +85,24 @@ export function attachLiveFeed(server, { loadReplay, onSubscribed } = {}) {
     }
   }
 
+  function broadcastChatMessage(message) {
+    for (const client of subscribers.get(message.matchId) || []) {
+      if (client.ready) sendChat(client, message);
+      else client.chatBuffer.push(message);
+    }
+  }
+
+  function broadcastCommentary(commentary) {
+    for (const client of subscribers.get(commentary.matchId) || []) {
+      if (client.ready) sendCommentary(client, commentary);
+      else client.commentaryBuffer.push(commentary);
+    }
+  }
+
   return {
     broadcastBall,
+    broadcastChatMessage,
+    broadcastCommentary,
     close: () => new Promise((resolve) => {
       for (const webSocket of webSocketServer.clients) webSocket.close(1001, 'Server stopping');
       webSocketServer.close(() => resolve());
