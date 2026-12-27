@@ -97,6 +97,7 @@ a { color: inherit; text-decoration: none; }
 .commentary-row { display: flex; gap: 0.9rem; border-bottom: 1px solid rgb(255 255 255 / 7%); padding: 1rem 1.15rem; }
 .commentary-row:last-child { border-bottom: 0; }
 .commentary-over { width: 2.8rem; flex: 0 0 auto; padding-top: 0.15rem; color: #d5e0d7; font-size: 0.78rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.commentary-delivery-index { display: block; width: 4rem; margin-top: .25rem; color: #fde68a; font-size: .55rem; font-weight: 650; line-height: 1.25; }
 .sequence-tag, .commentary-innings, .wicket-tag, .extra-tag, .run-tag { display: inline-flex; align-items: center; border-radius: 0.4rem; padding: 0.2rem 0.45rem; font-size: 0.65rem; font-weight: 750; }
 .sequence-tag { border: 1px solid rgb(255 255 255 / 14%); color: #c6d0c8; }
 .commentary-innings { color: #c1ccc3; }
@@ -133,7 +134,7 @@ a { color: inherit; text-decoration: none; }
 .auth-input, .chat-input { display: block; width: 100%; min-width: 0; border: 1px solid rgb(255 255 255 / 18%); border-radius: 0.75rem; background: rgb(0 0 0 / 20%); padding: 0.82rem 0.9rem; color: #fff; outline: none; }
 .auth-input::placeholder, .chat-input::placeholder { color: #aebbb1; opacity: 1; }
 .auth-input:focus, .chat-input:focus { border-color: #bef264; box-shadow: 0 0 0 3px rgb(190 242 100 / 15%); }
-.chat-message-list { max-height: 26rem; min-height: 10rem; overflow-y: auto; overscroll-behavior: contain; scrollbar-color: rgb(190 242 100 / 30%) transparent; }
+.chat-message-list { max-height: 17rem; min-height: 7rem; overflow-y: auto; overscroll-behavior: contain; scrollbar-color: rgb(190 242 100 / 30%) transparent; }
 .chat-message-row { border-bottom: 1px solid rgb(255 255 255 / 8%); padding: 0.75rem 0.25rem; }
 
 @media (min-width: 48rem) {
@@ -144,6 +145,7 @@ a { color: inherit; text-decoration: none; }
   .score-metrics { max-width: 34rem; margin-inline: auto; }
   .match-grid { grid-template-columns: minmax(0, 1.15fr) minmax(19rem, 0.85fr); gap: 1.25rem; margin-top: 1.25rem; }
   .match-column-commentary, .match-column-fan { order: 0; }
+  .chat-message-list { max-height: 15rem; }
 }
 
 @media (max-width: 30rem) {

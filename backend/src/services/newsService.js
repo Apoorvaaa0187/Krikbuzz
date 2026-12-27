@@ -4,7 +4,7 @@ const DEFAULT_FEED_URL = 'https://feeds.bbci.co.uk/sport/cricket/rss.xml';
 const DEFAULT_REFRESH_MS = 10 * 60 * 1000;
 const MAX_FEED_BYTES = 2 * 1024 * 1024;
 const parser = new Parser({
-  customFields: { item: [['media:thumbnail', 'mediaThumbnail', { keepArray: false }]] },
+  customFields: { item: [['media:content', 'mediaContent', { keepArray: true }], ['media:thumbnail', 'mediaThumbnail', { keepArray: true }]] },
   timeout: 8000,
 });
 
@@ -25,6 +25,21 @@ function plainText(value, maxLength) {
     .replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLength);
 }
 
+function bestImageUrl(item) {
+  const values = [item.mediaContent, item.mediaThumbnail, item.enclosure]
+    .flatMap((value) => value == null ? [] : Array.isArray(value) ? value : [value]);
+  const candidates = values.map((value) => {
+    const attributes = value?.$ || value || {};
+    return {
+      url: secureUrl(attributes.url || attributes.href),
+      width: Number(attributes.width) || 0,
+      height: Number(attributes.height) || 0,
+    };
+  }).filter((candidate) => candidate.url);
+  candidates.sort((first, second) => second.width * second.height - first.width * first.height);
+  return candidates[0]?.url || null;
+}
+
 function mapFeed(feed, feedUrl) {
   const source = plainText(feed.title, 80) || new URL(feedUrl).hostname;
   const seen = new Set();
@@ -36,7 +51,7 @@ function mapFeed(feed, feedUrl) {
     const key = url.replace(/#.*$/, '').toLowerCase();
     if (seen.has(key)) return null;
     seen.add(key);
-    const media = item.mediaThumbnail?.$?.url || item.enclosure?.url;
+    const imageUrl = bestImageUrl(item);
     const description = plainText(item.contentSnippet || item.summary || '', 280);
     return {
       title,
@@ -44,7 +59,7 @@ function mapFeed(feed, feedUrl) {
       url,
       source,
       publishedAt: published.toISOString(),
-      ...(secureUrl(media) ? { imageUrl: secureUrl(media) } : {}),
+      ...(imageUrl ? { imageUrl } : {}),
     };
   }).filter(Boolean).sort((first, second) => new Date(second.publishedAt) - new Date(first.publishedAt)).slice(0, 40);
 }

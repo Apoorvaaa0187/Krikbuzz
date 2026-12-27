@@ -14,11 +14,13 @@ async function getJson(path) {
 }
 
 function scoreFromBalls(match, balls) {
-  const observedInnings = balls.reduce((max, ball) => Math.max(max, ball.innings), 1);
-  const currentInnings = Math.max(match.currentInnings, observedInnings);
-  const inningsNumbers = new Set([...balls.map((ball) => ball.innings), currentInnings]);
+  const validBalls = balls.filter((ball) => ball.innings === 1 || ball.innings === 2);
+  const currentInnings = match.currentInnings === 1 || match.currentInnings === 2
+    ? match.currentInnings
+    : validBalls.some((ball) => ball.innings === 2) ? 2 : 1;
+  const inningsNumbers = new Set([...validBalls.map((ball) => ball.innings), currentInnings]);
   const innings = [...inningsNumbers].sort((first, second) => first - second).map((number) => {
-    const inningsBalls = balls.filter((ball) => ball.innings === number);
+    const inningsBalls = validBalls.filter((ball) => ball.innings === number);
     const runs = inningsBalls.reduce((sum, ball) => sum + ball.runs + (ball.extras?.runs || 0), 0);
     const wickets = inningsBalls.reduce((sum, ball) => sum + (ball.wickets?.length || 0), 0);
     const legalBalls = inningsBalls.reduce((sum, ball) => sum + (ball.legalDelivery ? 1 : 0), 0);
@@ -56,11 +58,12 @@ export default function LiveMatchCentre() {
   const notificationIds = useRef(new Set());
   const [notifications, setNotifications] = useState([]);
   const scoreboard = useMemo(() => match ? scoreFromBalls(match, balls) : null, [match, balls]);
+  const displayBalls = useMemo(() => balls.filter((ball) => ball.innings === 1 || ball.innings === 2), [balls]);
   const nextPredictionOver = useMemo(() => {
     if (!scoreboard) return 1;
-    const lastCurrentInningsBall = balls.filter((ball) => ball.innings === scoreboard.currentInnings).at(-1);
+    const lastCurrentInningsBall = displayBalls.filter((ball) => ball.innings === scoreboard.currentInnings).at(-1);
     return lastCurrentInningsBall ? lastCurrentInningsBall.over + 1 : 1;
-  }, [balls, scoreboard]);
+  }, [displayBalls, scoreboard]);
 
   useEffect(() => {
     let cancelled = false;
@@ -118,7 +121,7 @@ export default function LiveMatchCentre() {
                 return;
               }
               if (message.type === 'ball' && Number.isSafeInteger(message.seq) && message.seq > lastSeq.current && message.ball) {
-                const previousInnings = ballsRef.current.reduce((max, ball) => Math.max(max, ball.innings), 0);
+                const previousInnings = ballsRef.current.reduce((max, ball) => Math.max(max, ball.innings === 1 || ball.innings === 2 ? ball.innings : 0), 0);
                 const addNotification = (id, text) => {
                   const key = `${selectedMatch.matchId}:${id}`;
                   if (notificationIds.current.has(key)) return;
@@ -239,7 +242,7 @@ export default function LiveMatchCentre() {
           </dl>
           <div className="recent-ball-sequence" aria-label="Recent ball sequence">
             <span className="recent-ball-title">Recent balls</span>
-            {balls.slice(-6).map((ball) => <span key={ball.seq} className={`recent-ball ${ball.wickets?.length ? 'recent-ball-wicket' : ''}`} aria-label={`Over ${ball.over}, ball ${ball.ball}, sequence ${ball.seq}: ${ball.runs + (ball.extras?.runs || 0)} runs${ball.wickets?.length ? ', wicket' : ''}`}>
+            {displayBalls.slice(-6).map((ball) => <span key={ball.seq} className={`recent-ball ${ball.wickets?.length ? 'recent-ball-wicket' : ''}`} aria-label={`Over ${ball.over}, ball ${ball.ball}${ball.legalDelivery ? '' : `, extra delivery ${ball.deliveryInOver || ''}`}, sequence ${ball.seq}: ${ball.runs + (ball.extras?.runs || 0)} runs${ball.wickets?.length ? ', wicket' : ''}`}>
               {ball.wickets?.length ? 'W' : ball.extras?.type === 'wide' ? 'Wd' : ball.extras?.type === 'no-ball' ? 'Nb' : ball.runs + (ball.extras?.runs || 0)}
             </span>)}
           </div>
@@ -254,21 +257,21 @@ export default function LiveMatchCentre() {
                 <div><p className="eyebrow">Ball by ball</p><h2 id="commentary-title">Live commentary</h2></div>
                 <span className="panel-meta">Latest delivery first</span>
               </div>
-              {balls.length === 0
+              {displayBalls.length === 0
                 ? <div className="empty-state">Waiting for the first delivery…</div>
                 : <>
                   <ol className="commentary-list" aria-label="Latest ball-by-ball commentary">
-                    {balls.slice(-12).reverse().map((ball) => <CommentaryRow key={`${ball.matchId}-${ball.seq}`} ball={ball} currentInnings={scoreboard.currentInnings} />)}
+                    {displayBalls.slice(-12).reverse().map((ball) => <CommentaryRow key={`${ball.matchId}-${ball.seq}`} ball={ball} currentInnings={scoreboard.currentInnings} />)}
                   </ol>
-                  {balls.length > 12 && <details className="older-commentary">
-                    <summary>Show {balls.length - 12} earlier deliveries</summary>
+                  {displayBalls.length > 12 && <details className="older-commentary">
+                    <summary>Show {displayBalls.length - 12} earlier deliveries</summary>
                     <ol className="commentary-list" aria-label="Earlier ball-by-ball commentary">
-                      {balls.slice(0, -12).reverse().map((ball) => <CommentaryRow key={`${ball.matchId}-${ball.seq}`} ball={ball} currentInnings={scoreboard.currentInnings} />)}
+                      {displayBalls.slice(0, -12).reverse().map((ball) => <CommentaryRow key={`${ball.matchId}-${ball.seq}`} ball={ball} currentInnings={scoreboard.currentInnings} />)}
                     </ol>
                   </details>}
                 </>}
             </section>
-            <div id="match-insights"><MatchAnalytics balls={balls} currentInnings={scoreboard.currentInnings} /></div>
+            <div id="match-insights"><MatchAnalytics balls={displayBalls} currentInnings={scoreboard.currentInnings} /></div>
             <InningsSummary match={match} matchId={match.matchId} innings={scoreboard.innings} currentInnings={scoreboard.currentInnings} />
           </div>
 
@@ -311,7 +314,7 @@ function CommentaryRow({ ball, currentInnings }) {
   const extraLabel = ball.extras?.type ? `${ball.extras.type} +${ball.extras.runs}` : '';
   const totalRuns = ball.runs + (ball.extras?.runs || 0);
   return <li className="commentary-row">
-    <div className="commentary-over">{ball.over}.{ball.ball}</div>
+    <div className="commentary-over">{ball.over}.{ball.ball}{ball.legalDelivery === false && <small className="commentary-delivery-index">Extra delivery {ball.deliveryInOver || ''}</small>}</div>
     <div className="min-w-0 flex-1">
       <div className="flex flex-wrap items-center gap-2">
         <span className="sequence-tag">#{ball.seq}</span>

@@ -72,13 +72,15 @@ The Vite development server proxies `/api` and `/ws` to `VITE_API_BASE_URL`. In 
 | --- | --- | --- |
 | `User` | Existing M1 account and role | Name, normalized unique email, hidden password hash, `fan` or `admin` role |
 | `Match` | Match identity and simulator state | Unique `matchId`, teams, status, current innings, next sequence, innings overs limit |
-| `Ball` | One persisted delivery | Match id, increasing `seq`, innings, over, ball position, players, runs, extras, wickets, legality, commentary, AI commentary state, timestamp. Unique compound index on `(matchId, seq)`. |
+| `Ball` | One persisted delivery | Match id, increasing `seq`, innings, over, legal-ball position, physical delivery position within over, players, runs, extras, wickets, legality, commentary, AI commentary state, timestamp. Unique compound index on `(matchId, seq)`. |
 | `Prediction` | A fan’s pick for one over | User id, match id, innings, over, selected bucket, actual bucket, points, pending/scored status, created time. Unique compound index on `(userId, matchId, innings, over)`. |
 | `ChatMessage` | One accepted fan message | Match id, user id, display name, sanitized text, created time. Indexed by `(matchId, createdAt, _id)` for chronological history. |
 | `ChatRateLimit` | Rolling send timestamps per fan | Unique user id, recent timestamps and update time. Updated atomically in MongoDB to enforce five messages per ten seconds across concurrent requests. |
 | `InningsSummary` | Generated recap of a completed innings | Unique `(matchId, innings)`, source delivery sequence, database-computed score fields, notable event descriptions, narrative, and generation time. |
 
-`over` is one-based and `ball` is the next legal-ball position from 1 through 6. A wide or no-ball is still persisted with `legalDelivery: false` and the same position as the next legal delivery. Its `seq` is distinct, so it can lock an over without incrementing the scoreboard’s legal-ball count.
+`over` is one-based and `ball` is the next legal-ball position from 1 through 6. A wide or no-ball is still persisted with `legalDelivery: false` and the same position as the next legal delivery. `deliveryInOver` advances for every recorded delivery, making a wide/no-ball distinct from the repeated legal-ball position. Its match sequence is also distinct, so it can lock an over without incrementing the scoreboard’s legal-ball count.
+
+The simulator ends an innings at ten wickets or the configured legal-ball limit. Finishing innings one updates the match to innings two. Finishing innings two marks the match complete while retaining `currentInnings: 2`; it never increments beyond two. On startup, an out-of-range match pointer is reconstructed from stored innings 1 and 2. Old records are preserved, and records with invalid innings values are excluded from scoreboard totals and the match-centre display.
 
 ## API and WebSocket contracts
 

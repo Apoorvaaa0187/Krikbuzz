@@ -36,7 +36,9 @@ Check API liveness at `http://localhost:4000/api/health`. It returns `{ "status"
 
 ## Live match feed
 
-After MongoDB connects, the backend creates the persistent `demo` match if needed and starts one simulator loop. It saves each delivery to MongoDB before broadcasting it. The loop resumes from the match's next sequence value when the backend restarts. Deliveries carry a per-match increasing `seq`; `over` and `ball` identify the current legal-ball position, so wides and no-balls can share the next legal ball's display number.
+After MongoDB connects, the backend creates the persistent `demo` match if needed and starts one simulator loop. It saves each delivery to MongoDB before broadcasting it. The loop resumes from the match's next sequence value when the backend restarts. The match has at most two innings: finishing the first moves to innings two; finishing the second marks the match `COMPLETE` and stops delivery generation. `over` and `ball` identify the legal-ball position. Wides and no-balls keep that position for the repeated legal ball, while `deliveryInOver` identifies their distinct physical order. They do not advance legal balls or scoreboard overs.
+
+If an older demo record has an invalid `currentInnings` such as 59, startup repairs only the match's current innings/status from saved innings 1 and 2. It does not delete or rewrite balls, accounts, predictions, or chat. Historical balls outside innings 1 and 2 remain in MongoDB/replay history, but are omitted from the scoreboard and match-centre innings display.
 
 - `GET /api/matches` returns match metadata and calculated innings scoreboards.
 - `GET /api/matches/:id/balls?since=<seq>` returns `{ "balls": [...] }` in increasing sequence order, with only balls after `since` (defaults to `0`).

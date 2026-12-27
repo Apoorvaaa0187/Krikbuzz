@@ -23,6 +23,8 @@ const ballSchema = new mongoose.Schema(
     innings: { type: Number, required: true, min: 1 },
     over: { type: Number, required: true, min: 1 },
     ball: { type: Number, required: true, min: 1, max: 6 },
+    // Physical delivery order within the over; differs from `ball` after wides/no-balls.
+    deliveryInOver: { type: Number, min: 1 },
     batsman: { type: String, required: true },
     bowler: { type: String, required: true },
     runs: { type: Number, required: true, min: 0, default: 0 },

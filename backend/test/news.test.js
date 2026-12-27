@@ -7,7 +7,7 @@ import { createNewsService } from '../src/services/newsService.js';
 const feedUrl = 'https://feeds.example.test/cricket.xml';
 const items = [
   { title: 'Older headline', link: 'https://news.example.test/story/older', isoDate: '2026-12-24T08:00:00Z', contentSnippet: 'Older description.' },
-  { title: 'Newest headline', link: 'https://news.example.test/story/newest', isoDate: '2026-12-25T08:00:00Z', contentSnippet: 'Newest description.', mediaThumbnail: { $: { url: 'https://images.example.test/cricket.jpg' } } },
+  { title: 'Newest headline', link: 'https://news.example.test/story/newest', isoDate: '2026-12-25T08:00:00Z', contentSnippet: 'Newest description.', mediaThumbnail: [{ $: { url: 'https://images.example.test/thumb.jpg', width: '160', height: '90' } }], mediaContent: [{ $: { url: 'https://images.example.test/cricket-large.jpg', width: '1280', height: '720' } }] },
   { title: 'Duplicate URL', link: 'https://news.example.test/story/newest#top', isoDate: '2026-12-25T07:00:00Z' },
   { title: 'Unsafe link', link: 'http://news.example.test/story/insecure', isoDate: '2026-12-25T09:00:00Z' },
   { title: 'Missing publication time', link: 'https://news.example.test/story/no-date' },
@@ -39,9 +39,20 @@ test('news service sorts newest first, sanitizes metadata, and deduplicates arti
   assert.equal(result.items[0].title, 'Newest headline');
   assert.equal(result.items[0].source, 'BBC Sport');
   assert.equal(result.items[0].description, 'Newest description.');
-  assert.equal(result.items[0].imageUrl, 'https://images.example.test/cricket.jpg');
+  assert.equal(result.items[0].imageUrl, 'https://images.example.test/cricket-large.jpg');
   assert.equal(result.stale, false);
   assert.equal(result.error, null);
+});
+
+test('RSS parser prefers a larger media content image over the thumbnail', async () => {
+  const xml = '<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>BBC Sport</title><item><title>Clear image headline</title><link>https://news.example.test/story/clear</link><pubDate>Fri, 25 Dec 2026 08:00:00 GMT</pubDate><media:thumbnail url="https://images.example.test/small.jpg" width="160" height="90"/><media:content url="https://images.example.test/large.jpg" width="1280" height="720" medium="image"/></item></channel></rss>';
+  const service = createNewsService({
+    feedUrl,
+    fetchImpl: async () => ({ ok: true, text: async () => xml }),
+    now: () => Date.parse('2026-12-25T09:00:00Z'),
+  });
+  const result = await service.getNews();
+  assert.equal(result.items[0].imageUrl, 'https://images.example.test/large.jpg');
 });
 
 test('news service caches successful data and keeps it with a stale flag when refresh fails', async () => {

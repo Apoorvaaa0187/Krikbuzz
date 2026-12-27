@@ -27,15 +27,17 @@ export function createDeliveryEvent(random = Math.random) {
   return { runs: 0, extras: { type, runs: 1 }, wickets: [], legalDelivery: true, commentary: `They take a ${type} and keep the strike moving.` };
 }
 
-export function createBallRecord({ matchId, seq, innings, legalBalls, event, timestamp = new Date(), random = Math.random }) {
+export function createBallRecord({ matchId, seq, innings, legalBalls, priorInningsBalls = [], event, timestamp = new Date(), random = Math.random }) {
   const over = Math.floor(legalBalls / 6) + 1;
   const ball = (legalBalls % 6) + 1;
+  const deliveryInOver = priorInningsBalls.reduce((count, priorBall) => count + (priorBall.over === over ? 1 : 0), 0) + 1;
   return {
     matchId,
     seq,
     innings,
     over,
     ball,
+    deliveryInOver,
     batsman: event.wickets?.[0]?.playerOut || choose(BATTERS, random),
     bowler: BOWLERS[Math.floor(Math.floor(legalBalls / 6) % BOWLERS.length)],
     runs: event.runs,

@@ -16,8 +16,9 @@ import User from '../src/models/User.js';
 import { attachLiveFeed } from '../src/services/liveFeed.js';
 import { createToken } from '../src/utils/tokens.js';
 import { scoreEndedInnings, scorePredictionOver } from '../src/services/predictionService.js';
-import { calculateInningsScore } from '../src/services/scoreboard.js';
+import { calculateInningsScore, getMatchScoreboard } from '../src/services/scoreboard.js';
 import { createSimulator, ensureDemoMatch } from '../src/services/simulator.js';
+import { createBallRecord } from '../src/services/deliveryFactory.js';
 import { createAiCommentary } from '../src/services/aiCommentary.js';
 import { createAskMatchAnswerer, INFORMATION_UNAVAILABLE } from '../src/services/askMatchService.js';
 import { getOrGenerateInningsSummary } from '../src/services/inningsSummaryService.js';
@@ -209,10 +210,12 @@ test('scoreboard counts only legal balls and includes extras and wickets', () =>
   const score = calculateInningsScore([
     makeBall(1, { runs: 4 }),
     makeBall(2, { extras: { type: 'wide', runs: 1 }, legalDelivery: false }),
-    makeBall(3, { runs: 1 }),
+    makeBall(3, { runs: 2, extras: { type: 'no-ball', runs: 1 }, legalDelivery: false }),
     makeBall(4, { extras: { type: 'bye', runs: 2 }, wickets: [{ kind: 'run out', playerOut: 'A. Mitchell' }] }),
+    makeBall(5, { extras: { type: 'leg-bye', runs: 3 } }),
+    makeBall(6),
   ]);
-  assert.deepEqual(score, { runs: 8, wickets: 1, legalBalls: 3, overs: '0.3', runRate: 16 });
+  assert.deepEqual(score, { runs: 13, wickets: 1, legalBalls: 4, overs: '0.4', runRate: 19.5 });
 });
 
 test('simulator allocates increasing sequences and persists before broadcast', async () => {
@@ -256,9 +259,11 @@ test('simulator wides do not consume a legal ball in the over', async () => {
   assert.equal(wide.legalDelivery, false);
   assert.equal(wide.over, 1);
   assert.equal(wide.ball, 1);
+  assert.equal(wide.deliveryInOver, 1);
   assert.equal(single.legalDelivery, true);
   assert.equal(single.over, 1);
   assert.equal(single.ball, 1);
+  assert.equal(single.deliveryInOver, 2);
 });
 
 test('simulator no-balls do not consume a legal ball in the over', async () => {
@@ -273,6 +278,60 @@ test('simulator no-balls do not consume a legal ball in the over', async () => {
   assert.equal(noBall.legalDelivery, false);
   assert.equal(single.ball, 1);
   assert.equal(single.legalDelivery, true);
+  assert.equal(noBall.deliveryInOver, 1);
+  assert.equal(single.deliveryInOver, 2);
+});
+
+test('delivery labels keep legal ball position stable while physical delivery number advances', () => {
+  const prior = Array.from({ length: 5 }, (_, index) => ({ over: 14, ball: index + 1, legalDelivery: true }));
+  const wide = createBallRecord({ matchId: 'demo', seq: 90, innings: 1, legalBalls: 83, priorInningsBalls: prior, event: { runs: 0, extras: { type: 'wide', runs: 1 }, wickets: [], legalDelivery: false, commentary: 'Wide.' }, random: () => 0.5 });
+  const nextLegal = createBallRecord({ matchId: 'demo', seq: 91, innings: 1, legalBalls: 83, priorInningsBalls: [...prior, wide], event: { runs: 1, extras: { type: null, runs: 0 }, wickets: [], legalDelivery: true, commentary: 'Single.' }, random: () => 0.5 });
+
+  assert.equal(wide.over, 14);
+  assert.equal(wide.ball, 6);
+  assert.equal(wide.deliveryInOver, 6);
+  assert.equal(nextLegal.over, 14);
+  assert.equal(nextLegal.ball, 6);
+  assert.equal(nextLegal.deliveryInOver, 7);
+});
+
+test('a one-over demo match transitions from innings one to two and then completes', async () => {
+  await Match.create({ matchId: 'short-match', teamA: 'New Zealand', teamB: 'South Africa', currentInnings: 1, nextSeq: 1, oversLimit: 1 });
+  const simulator = createSimulator({ random: () => 0.5 });
+
+  for (let delivery = 0; delivery < 6; delivery += 1) await simulator.tickOnce('short-match');
+  let match = await Match.findOne({ matchId: 'short-match' }).lean();
+  assert.equal(match.currentInnings, 2);
+  assert.equal(match.status, 'LIVE');
+
+  for (let delivery = 0; delivery < 6; delivery += 1) await simulator.tickOnce('short-match');
+  match = await Match.findOne({ matchId: 'short-match' }).lean();
+  assert.equal(match.currentInnings, 2);
+  assert.equal(match.status, 'COMPLETE');
+  assert.equal(await simulator.tickOnce('short-match'), null);
+  assert.equal(await Ball.countDocuments({ matchId: 'short-match' }), 12);
+  assert.equal(await Ball.countDocuments({ matchId: 'short-match', innings: { $gt: 2 } }), 0);
+});
+
+test('demo repair caps an old invalid innings pointer without deleting stored deliveries', async () => {
+  await Match.create({ matchId: 'demo', teamA: 'New Zealand', teamB: 'South Africa', currentInnings: 59, nextSeq: 1, oversLimit: 1, status: 'LIVE' });
+  const saved = Array.from({ length: 13 }, (_, index) => {
+    const seq = index + 1;
+    const innings = seq <= 6 ? 1 : seq <= 12 ? 2 : 59;
+    const ball = innings === 1 ? seq : innings === 2 ? seq - 6 : 1;
+    return makeBall(seq, { innings, over: innings === 59 ? 13 : 1, ball });
+  });
+  await Ball.insertMany(saved);
+
+  const repaired = await ensureDemoMatch();
+  const scoreboard = await getMatchScoreboard(repaired);
+  assert.equal(repaired.currentInnings, 2);
+  assert.equal(repaired.status, 'COMPLETE');
+  assert.equal(repaired.nextSeq, 14);
+  assert.equal(scoreboard.innings.length, 2);
+  assert.equal(scoreboard.currentInnings, 2);
+  assert.equal(await Ball.countDocuments({ matchId: 'demo' }), 13);
+  assert.equal(await Ball.countDocuments({ matchId: 'demo', innings: 59 }), 1);
 });
 
 test('REST replay returns only seq values greater than since in ascending order', async () => {
@@ -290,17 +349,21 @@ test('GET matches builds the scoreboard from persisted legal deliveries', async 
   await Ball.insertMany([
     makeBall(1, { runs: 4 }),
     makeBall(2, { extras: { type: 'wide', runs: 1 }, legalDelivery: false }),
-    makeBall(3, { runs: 1 }),
+    makeBall(3, { runs: 2, extras: { type: 'no-ball', runs: 1 }, legalDelivery: false }),
+    makeBall(4, { extras: { type: 'bye', runs: 2 }, wickets: [{ kind: 'run out', playerOut: 'A. Mitchell' }] }),
+    makeBall(5, { extras: { type: 'leg-bye', runs: 3 } }),
+    makeBall(6),
   ]);
   const response = await fetch(`${baseUrl}/api/matches`);
   const data = await response.json();
 
   assert.equal(response.status, 200);
   assert.equal(data.matches[0].matchId, 'demo');
-  assert.equal(data.matches[0].runs, 6);
-  assert.equal(data.matches[0].legalBalls, 2);
-  assert.equal(data.matches[0].overs, '0.2');
-  assert.equal(data.matches[0].runRate, 18);
+  assert.equal(data.matches[0].runs, 13);
+  assert.equal(data.matches[0].wickets, 1);
+  assert.equal(data.matches[0].legalBalls, 4);
+  assert.equal(data.matches[0].overs, '0.4');
+  assert.equal(data.matches[0].runRate, 19.5);
 });
 
 test('prediction submission requires an authenticated fan', async () => {

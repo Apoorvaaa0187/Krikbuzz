@@ -12,7 +12,9 @@ export function calculateInningsScore(balls = []) {
 
 export async function getInningsTotals(matchId) {
   const rows = await Ball.aggregate([
-    { $match: { matchId } },
+    // Old demo runs may contain invalid innings 3+ records. Keep them stored for
+    // audit/replay, but never show them as real innings in the match scoreboard.
+    { $match: { matchId, innings: { $in: [1, 2] } } },
     {
       $group: {
         _id: '$innings',
@@ -38,16 +40,21 @@ export async function getInningsTotals(matchId) {
 }
 
 export function createMatchScoreboard(match, inningsScores) {
-  const current = inningsScores.find((score) => score.innings === match.currentInnings) || {
-    innings: match.currentInnings,
+  const secondInnings = inningsScores.find((score) => score.innings === 2);
+  const firstInnings = inningsScores.find((score) => score.innings === 1);
+  const validCurrentInnings = match.currentInnings === 1 || match.currentInnings === 2
+    ? match.currentInnings
+    : secondInnings ? 2 : firstInnings ? 1 : 1;
+  const current = inningsScores.find((score) => score.innings === validCurrentInnings) || {
+    innings: validCurrentInnings,
     runs: 0,
     wickets: 0,
     legalBalls: 0,
     overs: '0.0',
     runRate: 0,
   };
-  const battingTeam = match.currentInnings % 2 === 1 ? match.teamA : match.teamB;
-  const bowlingTeam = match.currentInnings % 2 === 1 ? match.teamB : match.teamA;
+  const battingTeam = validCurrentInnings === 1 ? match.teamA : match.teamB;
+  const bowlingTeam = validCurrentInnings === 1 ? match.teamB : match.teamA;
 
   return {
     matchId: match.matchId,
@@ -56,7 +63,7 @@ export function createMatchScoreboard(match, inningsScores) {
     battingTeam,
     bowlingTeam,
     status: match.status,
-    currentInnings: match.currentInnings,
+    currentInnings: validCurrentInnings,
     runs: current.runs,
     wickets: current.wickets,
     legalBalls: current.legalBalls,
